@@ -31,6 +31,8 @@ export function serverInfo(now: number, s: NezhaServer) {
   const models = Array.isArray(host.gpu) ? host.gpu : [];
   const legacy = Array.isArray(state.gpu) ? state.gpu : [];
   const devices = Array.isArray(state.gpus) ? state.gpus : [];
+  const temperatures = online && Array.isArray(state.temperatures)
+    ? state.temperatures.filter(sensor => typeof sensor?.Name === "string" && Number.isFinite(sensor.Temperature)) : [];
   const gpus = [];
   let gpu: number | undefined;
   for (let index = 0; index < Math.max(models.length, legacy.length, devices.length); index++) {
@@ -41,8 +43,12 @@ export function serverInfo(now: number, s: NezhaServer) {
     // The agent omits zero memory_used when it reports a VRAM capacity (MiB).
     const used = device?.memory_used === undefined && memoryTotal ? 0 : device?.memory_used;
     const memoryUsed = used !== undefined && Number.isFinite(used) && used >= 0 ? used : undefined;
-    if (!model && utilization === undefined && memoryTotal === undefined && memoryUsed === undefined) continue;
-    gpus.push({ index, model, utilization: online ? utilization : undefined, memoryUsed: online ? memoryUsed : undefined, memoryTotal });
+    const celsius = device?.temperature ?? device?.temperature_c, watts = device?.power ?? device?.power_w;
+    const temperature = Number.isFinite(celsius) ? celsius : undefined;
+    const power = watts !== undefined && Number.isFinite(watts) && watts >= 0 ? watts : undefined;
+    if (!model && [utilization, memoryTotal, memoryUsed, temperature, power].every(value => value === undefined)) continue;
+    gpus.push({ index, model, memoryTotal, utilization: online ? utilization : undefined,
+      memoryUsed: online ? memoryUsed : undefined, temperature: online ? temperature : undefined, power: online ? power : undefined });
     if (online && utilization !== undefined) gpu = Math.max(gpu ?? 0, utilization);
   }
   return { ...s, public_note: stableNote(s.id, s.public_note || ""), online, gpus, gpu,
@@ -50,7 +56,7 @@ export function serverInfo(now: number, s: NezhaServer) {
     up: state.net_out_speed || 0, down: state.net_in_speed || 0, uptime: state.uptime || 0, process: state.process_count || 0, tcp: state.tcp_conn_count || 0, udp: state.udp_conn_count || 0,
     mem_used: memUsed, mem_total: host.mem_total || 0, swap_used: swapUsed, swap_total: host.swap_total || 0, disk_used: diskUsed, disk_total: host.disk_total || 0,
     net_out_transfer: state.net_out_transfer || 0, net_in_transfer: state.net_in_transfer || 0, load_1: state.load_1 || 0, load_5: state.load_5 || 0, load_15: state.load_15 || 0,
-    platform: host.platform || "", platform_version: host.platform_version || "", arch: host.arch || "", version: host.version || "", boot_time: host.boot_time || 0, cpu_info: host.cpu || [], temperatures: state.temperatures || [], last_active_text: last ? new Date(last).toLocaleString() : "" };
+    platform: host.platform || "", platform_version: host.platform_version || "", arch: host.arch || "", version: host.version || "", boot_time: host.boot_time || 0, cpu_info: host.cpu || [], temperatures, last_active_text: last ? new Date(last).toLocaleString() : "" };
 }
 export interface PublicNote { billingDataMod?: { startDate:string; endDate:string; autoRenewal:string; cycle:string; amount:string }; planDataMod?: { bandwidth:string; trafficVol:string; trafficType:string; IPv4:string; IPv6:string; networkRoute:string; extra:string } }
 export function parsePublicNote(note: string): PublicNote | null {

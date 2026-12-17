@@ -1,8 +1,9 @@
 const now = Date.now();
 const GiB = 1024 ** 3;
 export const gpuModel = "NVIDIA RTX PRO 6000 Blackwell Workstation Edition (PCIe-GPU-00000000-0000-0000-0000-000000000000)";
+export const longName = "London Render / Dedicated Inference Cluster / eu-west-2 / Worker 008";
 
-function server(id, name, country, cpu, { online = true, omitZeroUsage = false, models, gpu, gpus } = {}) {
+export function server(id, name, country, cpu, { online = true, omitZeroUsage = false, models, gpu, gpus } = {}) {
   return {
     id, name, country_code: country,
     public_note: JSON.stringify({
@@ -26,20 +27,20 @@ function server(id, name, country, cpu, { online = true, omitZeroUsage = false, 
 }
 
 const servers = [
-  server(1, "Shanghai Edge / Alpha", "cn", 34, { models: ["NVIDIA T4"], gpu: [0] }),
+  server(1, "Shanghai Edge / Alpha", "cn", 0.4, { models: ["NVIDIA T4"], gpu: [0] }),
   server(2, "Tokyo Compute-02", "jp", 72, {
     models: [gpuModel, gpuModel], gpu: [7, 11],
     gpus: [
       { utilization: 0, memory_total: 16384 },
-      { utilization: 87.5, memory_total: 16384, memory_used: 6144 },
+      { utilization: 87.5, memory_total: 16384, memory_used: 6144, temperature: 65, power: 130 },
     ],
   }),
   server(3, "Frankfurt Archive", "de", 8, {
-    online: false, models: ["NVIDIA A100"], gpus: [{ utilization: 99, memory_used: 4096, memory_total: 8192 }],
+    online: false, models: ["NVIDIA A100"], gpus: [{ utilization: 99, memory_used: 4096, memory_total: 8192, temperature: 81, power: 280 }],
   }),
   server(4, "Singapore Relay", "sg", 46, { omitZeroUsage: true }),
   server(5, "Seattle Compute", "us", 21, { gpus: [{ utilization: 46 }] }),
-  server(6, "London Render", "gb", 15, { models: ["AMD Radeon Pro"] }),
+  server(6, longName, "gb", 15, { models: ["AMD Radeon Pro"] }),
 ];
 
 const setting = {
@@ -60,7 +61,7 @@ const groups = [
   { group: { id: 1, name: "亚洲节点" }, servers: [1, 2, 4] },
   { group: { id: 2, name: "归档" }, servers: [3] },
 ];
-const services = {
+export const services = {
   services: {
     ping: {
       service_name: "Global HTTPS", current_up: 4, current_down: 0, total_up: 1398, total_down: 2,
@@ -74,6 +75,14 @@ const services = {
     },
   },
 };
+
+export function monitor(server, timestamp = now) {
+  return [{
+    monitor_id: 1, monitor_name: "ICMP Ping", server_id: server.id, server_name: server.name,
+    created_at: Array.from({ length: 48 }, (_, i) => timestamp - (47 - i) * 1800000),
+    avg_delay: Array.from({ length: 48 }, (_, i) => 26 + Math.sin(i / 3) * 4),
+  }];
+}
 
 function historyMetrics(server, metric, period) {
   if (server.id === 4 && period === "30d") return { success: false };
@@ -127,13 +136,7 @@ export async function mockDashboard(page) {
     let data;
     if (pathname.endsWith("/setting")) data = setting;
     else if (pathname.endsWith("/server-group")) data = groups;
-    else if (pathname.endsWith("/service")) {
-      data = server ? [{
-        monitor_id: 1, monitor_name: "ICMP Ping", server_id: server.id, server_name: server.name,
-        created_at: Array.from({ length: 48 }, (_, i) => now - (47 - i) * 1800000),
-        avg_delay: Array.from({ length: 48 }, (_, i) => 26 + Math.sin(i / 3) * 4),
-      }] : services;
-    }
+    else if (pathname.endsWith("/service")) data = server ? monitor(server) : services;
     return route.fulfill({ json: { success: true, data } });
   });
   return gpuRequests;

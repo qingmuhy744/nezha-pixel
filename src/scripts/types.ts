@@ -1,5 +1,8 @@
 export interface NezhaWebsocketResponse { now: number; servers: NezhaServer[] }
-export interface GpuState { utilization?: number; memory_used?: number; memory_total?: number }
+export interface GpuState {
+  utilization?: number; memory_used?: number; memory_total?: number;
+  temperature?: number; temperature_c?: number; power?: number; power_w?: number;
+}
 export interface NezhaServer {
   id: number; name: string; public_note: string; last_active: string; country_code: string;
   host: { platform: string; platform_version: string; cpu: string[]; gpu?: string[]; mem_total: number; disk_total: number; swap_total: number; arch: string; boot_time: number; version: string };
