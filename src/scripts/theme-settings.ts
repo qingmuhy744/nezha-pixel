@@ -57,10 +57,10 @@ export function installCustomCode(code: string) {
   if(!code.trim()||document.querySelector("[data-nezha-custom-code]"))return;
   const template=document.createElement("template"); template.innerHTML=code;
   const marker=document.createElement("meta"); marker.dataset.nezhaCustomCode="true"; document.head.append(marker);
-  for(const node of [...template.content.childNodes]){
+  for(const node of template.content.childNodes){
     if(node instanceof HTMLScriptElement){
       const script=document.createElement("script");
-      for(const attr of [...node.attributes])script.setAttribute(attr.name,attr.value);
+      for(const attr of node.attributes)script.setAttribute(attr.name,attr.value);
       script.textContent=node.textContent; document.head.append(script);
     }else if(node instanceof HTMLStyleElement||node instanceof HTMLLinkElement||node instanceof HTMLMetaElement){document.head.append(node.cloneNode(true));}
     else document.body.append(node.cloneNode(true));

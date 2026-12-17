@@ -1,63 +1,252 @@
-import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
+import { chromium, expect } from "@playwright/test";
+import { gpuModel, mockDashboard } from "./visual-fixtures.mjs";
 
-const now=Date.now();
-const server=(id,name,country,cpu,online=true)=>({id,name,country_code:country,public_note:JSON.stringify({billingDataMod:{startDate:"2026-01-01",endDate:"2027-01-01",autoRenewal:"0",cycle:"年",amount:"$24"},planDataMod:{bandwidth:"1 Gbps",trafficVol:"2 TB",IPv4:"1",IPv6:"1",networkRoute:"CN2"}}),last_active:online?new Date(now-4000).toISOString():new Date(now-600000).toISOString(),host:{platform:"debian",platform_version:"12",cpu:["AMD EPYC 7B13 4-Core"],gpu:[],mem_total:8589934592,disk_total:107374182400,swap_total:2147483648,arch:"x86_64",boot_time:Math.floor((now-864000000)/1000),version:"1.12.0"},state:{cpu,mem_used:3221225472,swap_used:0,disk_used:38654705664,net_in_transfer:128849018880,net_out_transfer:64424509440,net_in_speed:4587520,net_out_speed:1572864,uptime:864000,load_1:.42,load_5:.37,load_15:.31,tcp_conn_count:83,udp_conn_count:12,process_count:146,temperatures:[{Name:"CPU",Temperature:51.5}],gpu:[]}});
-const servers=[server(1,"Shanghai Edge / Alpha","cn",34),server(2,"Tokyo Compute-02","jp",72),server(3,"Frankfurt Archive","de",8,false),server(4,"Singapore Relay","sg",46)];
-const metrics=Array.from({length:48},(_,i)=>({ts:now-(47-i)*1800000,value:30+Math.sin(i/4)*18+i/3}));
-await mkdir("screenshots",{recursive:true});
-const browser=await chromium.launch({headless:true});
+const baseURL = process.env.VISUAL_BASE_URL || "http://localhost:4321";
+const screenshots = "artifacts/screenshots";
+const busiest = "GPU · 最忙";
+const card = (page, id) => page.locator(`.server-card[href="/server/${id}"]`);
+const chart = (page, label) => page.locator(".chart").filter({ has: page.getByText(label, { exact: true }) });
 
-function historyMetrics(url){
-  const metric=url.searchParams.get("metric"), period=url.searchParams.get("period");
-  const [memory,disk]={"1d":[4,60],"7d":[5,70],"30d":[6,80]}[period];
-  const GiB=1024**3;
-  const samples={
-    cpu:[0,25,42],
-    memory:[0,2*GiB,memory*GiB],
-    disk:[0,40*GiB,disk*GiB],
-    net_in_speed:[0,1024,2*1024**2],
-    net_out_speed:[0,1024,512*1024]
-  };
-  const data_points=samples[metric].map((value,i)=>({ts:now-(2-i)*1800000,value}));
-  return {server_id:2,server_name:servers[1].name,metric,data_points};
+async function capture(page, name) {
+  await page.screenshot({ path: `${screenshots}/${name}.png`, fullPage: true });
+  const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".gpu-device, .server-card, .meters")]
+    .filter(el => el.scrollWidth > el.clientWidth + (el === document.documentElement ? 0 : 1))
+    .map(el => el.className || el.tagName));
+  expect(overflow, `${name} horizontal overflow`).toEqual([]);
 }
 
-async function context(width,height){const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1});await ctx.addInitScript(({payload,now})=>{const NativeSocket=window.WebSocket;class FakeSocket{static OPEN=1;readyState=1;onopen=null;onmessage=null;onclose=null;onerror=null;constructor(){window.__pushServers=()=>this.onmessage?.({data:JSON.stringify({now:Date.now(),servers:payload})});setTimeout(()=>{this.onopen?.({});this.onmessage?.({data:JSON.stringify({now,servers:payload})});},30);setTimeout(()=>this.onmessage?.({data:JSON.stringify({now:now+1000,servers:payload})}),220)}close(){}};window.WebSocket=function(url,protocols){return String(url).includes("/api/v1/ws/server")?new FakeSocket():new NativeSocket(url,protocols)};window.WebSocket.OPEN=1;}, {payload:servers,now});await ctx.route("**/api/v1/**",async route=>{const u=new URL(route.request().url());let data={success:true,data:{}};if(u.pathname.endsWith("/setting"))data={success:true,data:{config:{site_name:"Nezha Pocket Lab",language:"zh-CN",custom_code:'<style>.overview{--custom-check:1}</style><script>window.CustomDesc="CUSTOM CONSOLE";window.CustomLinks=JSON.stringify([{name:"Docs",link:"https://nezha.wiki"}]);window.ForceTheme="dark";window.ShowNetTransfer=true;window.NezhaPocketConfig={accentColor:"#8b7cf6"};</script>'},version:"1.12.0",tsdb_enabled:true}};else if(u.pathname.endsWith("/server-group"))data={success:true,data:[{group:{id:1,name:"亚洲节点"},servers:[1,2,4]},{group:{id:2,name:"归档"},servers:[3]}]};else if(u.pathname.endsWith("/service")){if(/server\/\d+\/service/.test(u.pathname))data={success:true,data:[{monitor_id:1,monitor_name:"ICMP Ping",server_id:1,server_name:"Shanghai",created_at:metrics.map(x=>x.ts),avg_delay:metrics.map((_,i)=>26+Math.sin(i/3)*4)}]};else data={success:true,data:{services:{ping:{service_name:"Global HTTPS",current_up:4,current_down:0,total_up:1398,total_down:2,delay:[35,39,31],up:Array(40).fill(1),down:Array(40).fill(0)}},cycle_transfer_stats:{monthly:{name:"Monthly Transfer",from:"2026-07-01",to:"2026-08-01",max:1099511627776,min:0,server_name:{"1":"Shanghai Edge"},transfer:{"1":438086664192},next_update:{"1":"2026-08-01"}}}}};}else if(u.pathname.endsWith("/metrics"))data={success:true,data:historyMetrics(u)};await route.fulfill({json:data});});return ctx;}
+async function checkHome(page) {
+  await expect(page.locator('[data-action="theme"]')).toBeVisible();
+  await expect(page.locator('footer a[href="https://nezha.wiki"]')).toHaveText("Docs");
+  await expect(page.locator(".card-transfer, .gpu-meter")).toHaveCount(0);
+  await expect(card(page, 1).locator(".gpu-badge")).toHaveText("GPU 0.0%");
+  await expect(card(page, 2).locator(".gpu-badge")).toHaveText(`${busiest} 87.5%`);
+  await expect(card(page, 5).locator(".gpu-badge")).toHaveText("GPU 46.0%");
+  await expect(card(page, 6).locator(".gpu-badge")).toHaveText("GPU —");
+  await expect(page.locator(".gpu-badge")).toHaveCount(4);
+  await capture(page, "home-compact-desktop");
 
-const errors=[];
-let ctx=await context(1440,1050),page=await ctx.newPage();page.on("console",m=>{if(m.type()==="error")errors.push(m.text())});page.on("pageerror",e=>errors.push(e.message));await page.goto("http://localhost:4321/");await page.waitForSelector(".server-card");if(!await page.locator('[data-action="theme"]').count())errors.push("ForceTheme incorrectly hid the theme switch");if((await page.locator(".brand small").textContent())!=="CUSTOM CONSOLE")errors.push("CustomDesc was not applied");if(await page.locator(".card-transfer").count())errors.push("Compact mode displayed ShowNetTransfer data");await page.locator('[data-view="detail"]').click();if(!await page.locator(".card-transfer").count())errors.push("ShowNetTransfer was not applied in detail mode");if(!await page.locator('footer a[href="https://nezha.wiki"]').count())errors.push("CustomLinks was not applied");await page.locator('select[data-control="status"]').focus();await page.waitForTimeout(300);const selectStillFocused=await page.evaluate(()=>document.activeElement?.getAttribute("data-control")==="status");if(!selectStillFocused)errors.push("Realtime render replaced the focused filter select");await page.locator('select[data-control="status"]').blur();await page.waitForTimeout(150);await page.screenshot({path:"screenshots/home-desktop.png",fullPage:true});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth);if(overflow)errors.push("Desktop home has horizontal overflow");await page.click('a[href="/map"]');await page.waitForSelector(".map-node");await page.click('[data-map-country="JP"]');await page.waitForTimeout(250);if(!(await page.locator(".map-side h2").textContent())?.includes("日本"))errors.push("Map country selection did not update the detail panel");const radarBefore=await page.evaluate(()=>Number(document.querySelector(".radar-sweep")?.getAnimations()[0]?.currentTime||0));await page.evaluate(()=>window.__pushServers());await page.waitForTimeout(80);const radarAfter=await page.evaluate(()=>Number(document.querySelector(".radar-sweep")?.getAnimations()[0]?.currentTime||0));if(radarAfter<radarBefore)errors.push(`Radar animation restarted after realtime update (${radarBefore} -> ${radarAfter})`);await page.screenshot({path:"screenshots/map-desktop.png",fullPage:true});const mapOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth);if(mapOverflow)errors.push("Desktop map has horizontal overflow");await page.click('a[href="/server/2"]');await page.waitForSelector(".server-hero");await page.waitForTimeout(450);await page.screenshot({path:"screenshots/detail-desktop.png",fullPage:true});
-const chartFor=label=>page.locator(".chart").filter({has:page.getByText(label,{exact:true})});
-for(const [period,memory,disk] of [
-  ["1d","50.0%","60.0%"],
-  ["7d","62.5%","70.0%"],
-  ["30d","75.0%","80.0%"],
-  ["realtime","37.5%","36.0%"]
-]){
-  await page.click(`[data-period="${period}"]`);
-  if(period!=="realtime"){
-    await chartFor("CPU").getByText("42.0%",{exact:true}).waitFor();
-    if(await chartFor("NET ↓").locator("header strong").textContent()!=="2.00 MB/s")errors.push(`${period} network speed changed units`);
+  await page.locator('[data-view="detail"]').click();
+  await expect(card(page, 1).locator(".card-transfer")).toBeVisible();
+  await expect(page.locator(".gpu-badge")).toHaveCount(0);
+  await expect(page.locator(".gpu-meter b")).toHaveText(["0.0%", "87.5%", "46.0%", "—"]);
+  await page.locator('select[data-control="sort"]').selectOption("gpu");
+  await expect(page.locator(".server-card header strong")).toHaveText([
+    "Tokyo Compute-02", "Seattle Compute", "Shanghai Edge / Alpha", "Singapore Relay", "London Render", "Frankfurt Archive",
+  ]);
+
+  const status = page.locator('select[data-control="status"]');
+  await status.focus();
+  await page.evaluate(() => window.__pushServers(67));
+  await expect(card(page, 2).locator(".meter b").first()).toHaveText("67.0%");
+  await expect(status).toBeFocused();
+  await status.blur();
+  await capture(page, "home-desktop");
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 850, height: 1050 });
+  await capture(page, "home-tablet");
+  await page.setViewportSize(desktop);
+}
+
+async function checkMap(page) {
+  await page.locator('a[href="/map"]').click();
+  await page.locator('.map-node[data-map-country="JP"]').click();
+  await expect(page.locator(".map-side h2")).toContainText("日本");
+  const radar = page.locator(".radar-sweep");
+  const before = await radar.evaluate(el => {
+    const animation = el.getAnimations()[0];
+    animation.currentTime = 500;
+    return animation.currentTime;
+  });
+  await page.evaluate(() => window.__pushServers(62));
+  const row = page.locator('.map-server-row[href="/server/2"]');
+  await expect(row).toContainText("62% CPU");
+  const after = await radar.evaluate(el => el.getAnimations()[0].currentTime);
+  expect(after, "Radar animation restarted on push").toBeGreaterThanOrEqual(before);
+  await capture(page, "map-desktop");
+  await row.click();
+}
+
+async function checkDevices(page) {
+  await expect(page.locator(".gpu-device header b")).toHaveText(["GPU #0", "GPU #1"]);
+  await expect(page.locator(".gpu-device header span")).toHaveText([gpuModel, gpuModel]);
+  await expect(page.locator(".gpu-utilization b")).toHaveText(["0.0%", "87.5%"]);
+  await expect(page.locator(".gpu-vram b")).toHaveText(["0.0%", "37.5%"]);
+  await expect(page.locator(".gpu-memory small")).toHaveText(["0 / 16384 MiB", "6144 / 16384 MiB"]);
+  await expect(page.locator(".hero-meters .gpu-meter b")).toHaveText("87.5%");
+  await expect(chart(page, busiest).locator("header strong")).toHaveText("87.5%");
+}
+
+async function pushWithCharts(page, cpu) {
+  const stages = await page.evaluateHandle(() => [...document.querySelectorAll(".chart-stage")]);
+  await page.evaluate(value => window.__pushServers(value, 95), cpu);
+  await expect(page.locator(".hero-meters .meter b").first()).toHaveText(`${cpu}.0%`);
+  expect(await stages.evaluate(nodes => nodes.every(node => node.isConnected)), "Push replaced a chart").toBe(true);
+  await stages.dispose();
+}
+
+async function checkLiveCharts(page) {
+  const cpu = chart(page, "CPU");
+  const stage = cpu.locator(".chart-stage"), tip = cpu.locator(".chart-tip b");
+  await stage.hover({ position: { x: 5, y: 30 } });
+  await expect(tip).toHaveText("72.0%");
+  await pushWithCharts(page, 41);
+  await expect(cpu.locator("header strong")).toHaveText("41.0%");
+  await expect(chart(page, busiest).locator("header strong")).toHaveText("95.0%");
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText("72.0%");
+
+  await page.mouse.move(0, 0);
+  await stage.focus();
+  await expect(tip).toHaveText("41.0%");
+  for (const [key, value] of [["ArrowLeft", "62.0%"], ["Home", "72.0%"], ["ArrowRight", "67.0%"]]) {
+    await page.keyboard.press(key);
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveText(value);
   }
-  for(const [label,last,middle] of [["MEM",memory,"25.0%"],["DISK",disk,"40.0%"]]){
-    const chart=chartFor(label);
-    const title=await chart.locator("header strong").textContent();
-    if(title!==last)errors.push(`${period} ${label} read ${title}, expected ${last}`);
-    const fits=await chart.locator("svg").evaluate(svg=>{
-      const box=svg.getBBox();
-      return box.y>=0 && box.y+box.height<=svg.viewBox.baseVal.height;
-    });
-    if(!fits){
-      errors.push(`${period} ${label} chart exceeded its SVG viewBox`);
-      continue;
+  await pushWithCharts(page, 53);
+  await expect(stage).toBeFocused();
+  await expect(tip).toHaveText("67.0%");
+  await page.keyboard.press("End");
+  await expect(tip).toHaveText("53.0%");
+  await expect(cpu.locator(".chart-tip small")).toHaveText(/\d/);
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+}
+
+async function checkPeriods(page) {
+  for (const [period, memory, disk, gpu] of [
+    ["1d", "50.0%", "60.0%", "61.0%"],
+    ["7d", "62.5%", "70.0%", null],
+    ["30d", "75.0%", "80.0%", null],
+    ["realtime", "37.5%", "36.0%", "95.0%"],
+  ]) {
+    const live = period === "realtime";
+    await page.locator(`[data-period="${period}"]`).click();
+    await expect(chart(page, "MEM").locator("header strong")).toHaveText(memory);
+    if (period === "1d") await pushWithCharts(page, 55);
+    await expect(chart(page, "CPU").locator("header strong")).toHaveText(live ? "55.0%" : "42.0%");
+    await expect(chart(page, "NET ↓").locator("header strong")).toHaveText(live ? "4.38 MB/s" : "2.00 MB/s");
+    await expect(chart(page, "NET ↑").locator("header strong")).toHaveText(live ? "1.50 MB/s" : "512.00 KB/s");
+    for (const [label, last, middle] of [["MEM", memory, "25.0%"], ["DISK", disk, "40.0%"], [busiest, gpu, "32.5%"]]) {
+      const graph = chart(page, label);
+      if (last === null) {
+        await expect(graph).toHaveCount(0);
+        continue;
+      }
+      await expect(graph.locator("header strong")).toHaveText(last);
+      const fits = await graph.locator("svg").evaluate(svg => {
+        const box = svg.getBBox();
+        return box.y >= 0 && box.y + box.height <= svg.viewBox.baseVal.height;
+      });
+      expect(fits, `${period} ${label} outside SVG viewBox`).toBe(true);
+      // An even number of live samples puts the midpoint between two different GPU readings.
+      await graph.locator(".chart-stage").hover(live ? { position: { x: 5, y: 30 } } : {});
+      const tip = graph.locator(".chart-tip b");
+      await expect(tip).toBeVisible();
+      const first = label === busiest ? "87.5%" : last;
+      await expect(tip).toHaveText(live ? first : middle);
     }
-    await chart.locator(".chart-stage").hover();
-    const tip=await chart.locator(".chart-tip b").textContent();
-    const expected=period==="realtime"?last:middle;
-    if(tip!==expected)errors.push(`${period} ${label} tooltip read ${tip}, expected ${expected}`);
   }
 }
-await ctx.close();
 
-ctx=await context(390,844);page=await ctx.newPage();page.on("console",m=>{if(m.type()==="error")errors.push(m.text())});page.on("pageerror",e=>errors.push(e.message));await page.goto("http://localhost:4321/");await page.waitForSelector(".server-card");await page.waitForTimeout(450);await page.screenshot({path:"screenshots/home-mobile.png",fullPage:true});const mobileHomeOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth);if(mobileHomeOverflow)errors.push("Mobile home has horizontal overflow");await page.click('a[href="/map"]');await page.waitForSelector(".map-node");await page.waitForTimeout(250);await page.screenshot({path:"screenshots/map-mobile.png",fullPage:true});const mobileMapOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth);if(mobileMapOverflow)errors.push("Mobile map has horizontal overflow");await page.click('a[href="/services"]');await page.waitForSelector(".service-card");await page.waitForTimeout(450);await page.screenshot({path:"screenshots/services-mobile.png",fullPage:true});const mobileOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth);if(mobileOverflow)errors.push("Mobile services has horizontal overflow");await ctx.close();await browser.close();
-if(errors.length){console.error(errors.join("\n"));process.exit(1)}console.log("Visual checks passed: home, map, detail and services across desktop/mobile; no console errors or horizontal overflow.");
+async function checkOtherServers(page) {
+  for (const [id, model, usage] of [
+    [1, "NVIDIA T4", "0.0%"],
+    [5, "", "46.0%"],
+    [6, "AMD Radeon Pro", "—"],
+    [3, "NVIDIA A100", "—"],
+  ]) {
+    await page.locator('nav a[href="/"]').click();
+    await card(page, id).click();
+    await expect(page.locator(".gpu-device header b")).toHaveText("GPU #0");
+    await expect(page.locator(".gpu-device header span")).toHaveText(model);
+    await expect(page.locator(".gpu-utilization b")).toHaveText(usage);
+    if (usage === "—") await expect(chart(page, "GPU")).toHaveCount(0);
+    else await expect(chart(page, "GPU").locator("header strong")).toHaveText(usage);
+  }
+  await expect(page.locator(".gpu-memory small")).toHaveText("— / 8192 MiB");
+
+  await page.locator('nav a[href="/"]').click();
+  await card(page, 4).click();
+  await expect(page.locator(".server-hero")).toBeVisible();
+  await expect(page.locator(".gpu-meter, .gpu-device")).toHaveCount(0);
+
+  // Deliver the old memory request only after the next period is on screen.
+  const url = "**/server/4/metrics?metric=memory&period=1d";
+  const gate = Promise.withResolvers();
+  await page.route(url, async route => {
+    await gate.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await page.locator('[data-period="1d"]').click();
+  await page.locator('[data-period="7d"]').click();
+  const memory = chart(page, "MEM");
+  await expect(memory.locator("header strong")).toHaveText("62.5%");
+  const delayed = page.waitForResponse(url);
+  gate.resolve();
+  await (await delayed).finished();
+  await memory.locator(".chart-stage").hover();
+  await expect(memory.locator("header strong")).toHaveText("62.5%");
+  await expect(chart(page, "CPU").locator("header strong")).toHaveText("42.0%");
+  await expect(chart(page, "GPU")).toHaveCount(0);
+}
+
+async function checkMobile(page) {
+  await capture(page, "home-mobile");
+  await page.locator('a[href="/map"]').click();
+  await page.locator(".map-node").first().waitFor();
+  await capture(page, "map-mobile");
+  await page.locator('a[href="/services"]').click();
+  await expect(page.locator(".service-card")).toContainText("Global HTTPS");
+  await expect(page.locator(".cycle-card")).toContainText("Monthly Transfer");
+  await capture(page, "services-mobile");
+
+  await page.locator('nav a[href="/"]').click();
+  await card(page, 2).click();
+  await checkDevices(page);
+  await capture(page, "detail-mobile");
+  await page.locator('[data-action="theme"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.locator('[data-action="locale"]').click();
+  await expect(chart(page, "GPU · BUSIEST")).toBeVisible();
+  await capture(page, "detail-mobile-light");
+}
+
+await mkdir(screenshots, { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+try {
+  for (const viewport of [{ width: 1440, height: 1050 }, { width: 390, height: 844 }]) {
+    const page = await browser.newPage({ baseURL, viewport });
+    const errors = [];
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    page.on("pageerror", error => errors.push(error.message));
+    const gpuRequests = await mockDashboard(page);
+    await page.goto("/");
+    await expect(page.locator(".brand small")).toHaveText("CUSTOM CONSOLE");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.locator(".server-card")).toHaveCount(6);
+    if (viewport.width === 1440) {
+      await checkHome(page);
+      await checkMap(page);
+      await checkDevices(page);
+      await capture(page, "detail-desktop");
+      await checkLiveCharts(page);
+      await checkPeriods(page);
+      await checkOtherServers(page);
+      expect(gpuRequests).toEqual([[2, "1d"], [2, "7d"], [2, "30d"]]);
+    } else {
+      await checkMobile(page);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+  }
+} catch (error) {
+  const page = browser.contexts()[0]?.pages()[0];
+  if (page) await page.screenshot({ path: `${screenshots}/failure.png`, fullPage: true });
+  throw error;
+} finally {
+  await browser.close();
+}
+console.log("Visual checks passed for desktop and mobile, including GPU telemetry and chart interaction.");

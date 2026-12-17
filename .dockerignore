@@ -5,4 +5,5 @@ dist
 .github
 .env*
 screenshots
+artifacts
 npm-debug.log*

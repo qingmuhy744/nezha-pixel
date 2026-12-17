@@ -3,12 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev --host 0.0.0.0",
-    "build": "ASTRO_TELEMETRY_DISABLED=1 astro check && ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "lint": "oxlint --deny-warnings src scripts astro.config.mjs",
+    "typecheck": "ASTRO_TELEMETRY_DISABLED=1 astro check",
+    "build": "npm run typecheck && ASTRO_TELEMETRY_DISABLED=1 astro build",
     "package:dist": "node scripts/package-dist.mjs",
     "build:release": "npm run build && npm run package:dist",
-    "build:user-dist": "ASTRO_TELEMETRY_DISABLED=1 astro check && ASTRO_TELEMETRY_DISABLED=1 astro build --outDir ../nezha/dashboard/user-dist",
+    "build:user-dist": "npm run typecheck && ASTRO_TELEMETRY_DISABLED=1 astro build --outDir ../nezha/dashboard/user-dist",
+    "test:visual": "ASTRO_TELEMETRY_DISABLED=1 node scripts/preview-visual.mjs",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview --host 0.0.0.0"
   },
   "dependencies": {
@@ -26,6 +32,7 @@
     "@types/d3-geo": "^3.1.0",
     "@types/geojson": "^7946.0.16",
     "@types/topojson-client": "^3.1.5",
+    "oxlint": "^1.98.0",
     "world-countries": "^5.1.0"
   }
 }
