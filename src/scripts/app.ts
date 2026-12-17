@@ -4,14 +4,14 @@ import { chart, formatValue } from "./charts";
 import { locale, t, toggleLocale, useBackendLocale } from "./i18n";
 import { countryPoint, worldBorders, worldLand } from "./world-map";
 import { applyThemeSettings, defaultThemeSettings, installCustomCode, readThemeSettings } from "./theme-settings";
-import type { CycleTransferData, MetricDataPoint, MetricPeriod, MetricType, NezhaMonitor, NezhaServer, ServerGroup, ServerMetricsData, ServiceData } from "./types";
+import type { CycleTransferData, MetricDataPoint, MetricPeriod, MetricType, NezhaMonitor, NezhaServer, ServerGroup, ServiceData } from "./types";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const state = {
   siteName: "Nezha Pocket Console", version: "", connected: false, attempts: 0, now: 0, servers: [] as NezhaServer[], groups: [] as ServerGroup[],
   group: sessionStorage.getItem("nezha-pocket-group") || "__ALL__", status: "all", sort: "default", view: localStorage.getItem("nezha-pocket-view") || "compact",
   serviceLoading: false, serviceError: "", services: {} as Record<string,ServiceData>, cycles: {} as Record<string,CycleTransferData>,
-  detailPeriod: "realtime" as "realtime"|MetricPeriod, detailId: 0, metrics: {} as Record<string,ServerMetricsData>, monitors: [] as NezhaMonitor[], tsdb: true,
+  detailPeriod: "realtime" as "realtime"|MetricPeriod, detailId: 0, metrics: {} as Partial<Record<MetricType,MetricDataPoint[]>>, monitors: [] as NezhaMonitor[], tsdb: true,
   mapCountry: sessionStorage.getItem("nezha-pocket-map-country") || "", mapRoutes: localStorage.getItem("nezha-pocket-map-routes")!=="off",
   theme: defaultThemeSettings(),
   realtime: new Map<number, Array<{ts:number;cpu:number;memory:number;disk:number;net_in_speed:number;net_out_speed:number}>>(),
@@ -69,7 +69,7 @@ function detailPage(id:number) {
   const monitorCharts=state.monitors.map(m=>chart((m.created_at||[]).map((ts,n)=>({ts,value:m.avg_delay[n]||0})),m.monitor_name,"ms","cyan")).join("");
   return shell(`<div class="detail-page">${button(`${icon("back")}${t("back")}`,"back","back-button")}<section class="server-hero pixel-panel"><header><span class="status-pip ${i.online?"ok":"danger"}"></span><div><small>NODE #${s.id}</small><h1>${esc(s.name)}</h1></div>${s.country_code?`<span class="country">${esc(s.country_code.toUpperCase())}</span>`:""}<span class="hero-state ${i.online?"ok":"danger"}">${i.online?t("online"):t("offline")}</span></header>${tags.length?`<div class="tag-row">${tags.map(x=>`<span>${esc(x)}</span>`).join("")}</div>`:""}<div class="hero-meters">${bar(i.cpu,"CPU",20)}${bar(i.mem,"MEM",20)}${bar(i.disk,"DISK",20)}</div><div class="info-grid"><article><h2>${t("system")}</h2>${system}</article><article><h2>${t("host")}</h2>${host}</article><article><h2>${t("network")}</h2>${network}</article></div></section><section class="chart-section"><header class="section-head"><div><span class="eyebrow">TELEMETRY</span><h2>${t("history")}</h2></div>${state.detailPeriod==="realtime"?`<span class="live-count"><i></i>${t("realtime")} · ${(state.realtime.get(id)||[]).length} PTS</span>`:""}<div class="period-tabs">${periods.map(([v,l]:string[])=>`<button data-period="${v}" ${v!=="realtime"&&!state.tsdb?"disabled":""} class="${state.detailPeriod===v?"active":""}">${l}</button>`).join("")}</div></header>${!state.tsdb&&state.detailPeriod!=="realtime"?`<div class="terminal-message pixel-panel danger">${t("tsdbOff")}</div>`:`<div class="chart-grid">${graphs}</div>`}</section>${monitorCharts?`<section class="chart-section"><header class="section-head"><div><span class="eyebrow">24H</span><h2>${t("monitors")}</h2></div></header><div class="chart-grid">${monitorCharts}</div></section>`:""}</div>`);
 }
-function pointsFor(id:number,m:MetricType):MetricDataPoint[]{ if(state.detailPeriod==="realtime")return (state.realtime.get(id)||[]).map(p=>({ts:p.ts,value:p[m]})); return state.metrics[m]?.data_points||[]; }
+function pointsFor(id:number,m:MetricType):MetricDataPoint[]{ if(state.detailPeriod==="realtime")return (state.realtime.get(id)||[]).map(p=>({ts:p.ts,value:p[m]})); return state.metrics[m]||[]; }
 
 function uptime(s:ServiceData){const up=(s.up||[]).reduce((a,b)=>a+b,0),down=(s.down||[]).reduce((a,b)=>a+b,0);return up+down?up/(up+down)*100:0;}
 
@@ -107,7 +107,32 @@ function render(force=false){
 }
 async function routeChanged(){clearInterval(serviceTimer);const token=++routeToken,route=currentRoute();if(route.kind==="services"){await loadServices();if(token===routeToken)serviceTimer=window.setInterval(loadServices,30000);}if(route.kind==="detail"&&route.id!==state.detailId){state.detailId=route.id!;state.detailPeriod="realtime";state.metrics={};state.monitors=[];try{const res=await fetchMonitor(route.id!,"1d");if(token===routeToken)state.monitors=res.data||[];}catch{} }render();}
 async function loadServices(){state.serviceLoading=true;state.serviceError="";render();try{const r=await fetchService();state.services=r.data?.services||{};state.cycles=r.data?.cycle_transfer_stats||{};}catch(e){state.serviceError=(e as Error).message;}finally{state.serviceLoading=false;render();}}
-async function loadHistory(period:MetricPeriod){state.detailPeriod=period;state.metrics={};render();const metrics:MetricType[]=["cpu","memory","disk","net_in_speed","net_out_speed"];let ok=false;await Promise.all(metrics.map(async m=>{try{const r=await fetchServerMetrics(state.detailId,m,period);state.metrics[m]=r.data;ok=true;}catch{}}));state.tsdb=ok;render();}
+async function loadHistory(period:MetricPeriod){
+  state.detailPeriod=period;
+  state.metrics={};
+  render();
+  const id=state.detailId, host=state.servers.find(s=>s.id===id)?.host;
+  const metrics:MetricType[]=["cpu","memory","disk","net_in_speed","net_out_speed"];
+  let ok=false;
+  await Promise.all(metrics.map(async m=>{
+    const response=await fetchServerMetrics(id,m,period).catch(()=>null);
+    if(!response)return;
+    ok=true;
+    const points=response.data?.data_points??[];
+    if(m==="memory"||m==="disk"){
+      // Historical memory and disk samples are used bytes, unlike realtime percentages.
+      const total=(m==="memory"?host?.mem_total:host?.disk_total)??0;
+      if(!Number.isFinite(total)||total<=0)return;
+      state.metrics[m]=points.filter(p=>Number.isFinite(p.value)).map(({ts,value})=>({
+        ts, value:Math.max(0,Math.min(100,value/total*100))
+      }));
+    }else{
+      state.metrics[m]=points;
+    }
+  }));
+  state.tsdb=ok;
+  render();
+}
 
 function navigate(url:string){history.pushState({},"",url);routeChanged();}
 root.addEventListener("click",e=>{const el=(e.target as HTMLElement).closest<HTMLElement>("[data-link],[data-action],[data-group],[data-view],[data-period],[data-map-country]");if(!el)return;if(el.hasAttribute("data-link")){e.preventDefault();navigate((el as HTMLAnchorElement).getAttribute("href")!);return;}const action=el.dataset.action;if(action==="theme"){const theme=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=theme;localStorage.setItem("nezha-pocket-theme",theme);render();}if(action==="locale"){toggleLocale();render();}if(action==="back")history.length>1?history.back():navigate("/");if(action==="refresh-services")loadServices();if(action==="map-routes"){state.mapRoutes=!state.mapRoutes;localStorage.setItem("nezha-pocket-map-routes",state.mapRoutes?"on":"off");render();}if(el.dataset.mapCountry){state.mapCountry=el.dataset.mapCountry;sessionStorage.setItem("nezha-pocket-map-country",state.mapCountry);render();}if(el.dataset.group){state.group=el.dataset.group;sessionStorage.setItem("nezha-pocket-group",state.group);render();}if(el.dataset.view){state.view=el.dataset.view;localStorage.setItem("nezha-pocket-view",state.view);render();}if(el.dataset.period){const p=el.dataset.period as "realtime"|MetricPeriod;p==="realtime"?(state.detailPeriod=p,render()):loadHistory(p);}});
