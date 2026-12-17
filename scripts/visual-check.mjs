@@ -172,6 +172,8 @@ async function checkOtherServers(page) {
   await card(page, 4).click();
   await expect(page.locator(".server-hero")).toBeVisible();
   await expect(page.locator(".gpu-meter, .gpu-device")).toHaveCount(0);
+  await expect(chart(page, "MEM").locator("header strong")).toHaveText("0.0%");
+  await expect(chart(page, "DISK").locator("header strong")).toHaveText("0.0%");
 
   // Deliver the old memory request only after the next period is on screen.
   const url = "**/server/4/metrics?metric=memory&period=1d";
@@ -191,6 +193,14 @@ async function checkOtherServers(page) {
   await expect(memory.locator("header strong")).toHaveText("62.5%");
   await expect(chart(page, "CPU").locator("header strong")).toHaveText("42.0%");
   await expect(chart(page, "GPU")).toHaveCount(0);
+
+  await page.locator('[data-period="30d"]').click();
+  const notice = page.locator('.chart-section .terminal-message[role="status"]');
+  await expect(notice).toContainText("该时段的历史数据暂不可用");
+  await expect(notice).toBeVisible();
+  await page.locator('[data-period="1d"]').click();
+  await expect(memory.locator("header strong")).toHaveText("50.0%");
+  await expect(notice).toBeHidden();
 }
 
 async function checkMobile(page) {

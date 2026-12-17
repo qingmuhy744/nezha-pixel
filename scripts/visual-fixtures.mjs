@@ -2,7 +2,7 @@ const now = Date.now();
 const GiB = 1024 ** 3;
 export const gpuModel = "NVIDIA RTX PRO 6000 Blackwell Workstation Edition (PCIe-GPU-00000000-0000-0000-0000-000000000000)";
 
-function server(id, name, country, cpu, { online = true, models, gpu, gpus } = {}) {
+function server(id, name, country, cpu, { online = true, omitZeroUsage = false, models, gpu, gpus } = {}) {
   return {
     id, name, country_code: country,
     public_note: JSON.stringify({
@@ -16,7 +16,8 @@ function server(id, name, country, cpu, { online = true, models, gpu, gpus } = {
       arch: "x86_64", boot_time: Math.floor((now - 864000000) / 1000), version: "1.12.0",
     },
     state: {
-      cpu, gpu, gpus, mem_used: 3 * GiB, swap_used: 0, disk_used: 36 * GiB,
+      cpu, gpu, gpus,
+      ...(omitZeroUsage ? {} : { mem_used: 3 * GiB, swap_used: 0, disk_used: 36 * GiB }),
       net_in_transfer: 120 * GiB, net_out_transfer: 60 * GiB, net_in_speed: 4587520, net_out_speed: 1572864,
       uptime: 864000, load_1: 0.42, load_5: 0.37, load_15: 0.31,
       tcp_conn_count: 83, udp_conn_count: 12, process_count: 146, temperatures: [{ Name: "CPU", Temperature: 51.5 }],
@@ -36,7 +37,7 @@ const servers = [
   server(3, "Frankfurt Archive", "de", 8, {
     online: false, models: ["NVIDIA A100"], gpus: [{ utilization: 99, memory_used: 4096, memory_total: 8192 }],
   }),
-  server(4, "Singapore Relay", "sg", 46),
+  server(4, "Singapore Relay", "sg", 46, { omitZeroUsage: true }),
   server(5, "Seattle Compute", "us", 21, { gpus: [{ utilization: 46 }] }),
   server(6, "London Render", "gb", 15, { models: ["AMD Radeon Pro"] }),
 ];
@@ -75,6 +76,7 @@ const services = {
 };
 
 function historyMetrics(server, metric, period) {
+  if (server.id === 4 && period === "30d") return { success: false };
   if (metric === "gpu" && period === "30d") return { success: false, error: "unsupported metric" };
   const [memory, disk] = { "1d": [4, 60], "7d": [5, 70], "30d": [6, 80] }[period];
   const samples = {

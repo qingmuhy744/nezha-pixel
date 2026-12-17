@@ -12,7 +12,7 @@ const state = {
   siteName: "Nezha Pocket Console", version: "", connected: false, attempts: 0, now: 0, servers: [] as ServerInfo[], groups: [] as ServerGroup[],
   group: sessionStorage.getItem("nezha-pocket-group") || "__ALL__", status: "all", sort: "default", view: localStorage.getItem("nezha-pocket-view") || "compact",
   serviceLoading: false, serviceError: "", services: {} as Record<string,ServiceData>, cycles: {} as Record<string,CycleTransferData>,
-  detailPeriod: "realtime" as "realtime"|MetricPeriod, detailId: 0, metrics: {} as Partial<Record<MetricType,MetricDataPoint[]>>, monitors: [] as NezhaMonitor[], tsdb: true,
+  detailPeriod: "realtime" as "realtime"|MetricPeriod, detailId: 0, metrics: {} as Partial<Record<MetricType,MetricDataPoint[]>> | null, monitors: [] as NezhaMonitor[], tsdb: true,
   mapCountry: sessionStorage.getItem("nezha-pocket-map-country") || "", mapRoutes: localStorage.getItem("nezha-pocket-map-routes")!=="off",
   theme: defaultThemeSettings(),
   realtime: new Map<number, Array<{ts:number;cpu:number;gpu?:number;memory:number;disk:number;net_in_speed:number;net_out_speed:number}>>(),
@@ -112,9 +112,12 @@ function detailHero(s:ServerInfo) {
 function detailPage(id:number) {
   const s=state.servers.find(x=>x.id===id); if(!s)return shell(`${button(`${icon("back")}${t("back")}`,"back","back-button")}<div class="terminal-message pixel-panel">${state.now?`${t("serverMissing")} #${id}`:t("connecting")}</div>`);
   const periods=[["realtime",t("realtime")],["1d",t("day")],["7d",t("week")],["30d",t("month")]];
-  const graphs=metricCharts(id).map(args=>chart(...args)).join("");
+  const unavailable=state.detailPeriod!=="realtime"&&(!state.tsdb||state.metrics===null);
+  const graphs=unavailable
+    ? `<div class="terminal-message pixel-panel danger" role="status">${t(state.tsdb?"historyUnavailable":"tsdbOff")}</div>`
+    : `<div class="chart-grid">${metricCharts(id).map(args=>chart(...args)).join("")}</div>`;
   const monitorCharts=state.monitors.map(m=>chart((m.created_at||[]).map((ts,n)=>({ts,value:m.avg_delay[n]||0})),m.monitor_name,"ms","cyan")).join("");
-  return shell(`<div class="detail-page" data-server-id="${s.id}">${button(`${icon("back")}${t("back")}`,"back","back-button")}${detailHero(s)}<section class="chart-section"><header class="section-head"><div><span class="eyebrow">TELEMETRY</span><h2>${t("history")}</h2></div>${state.detailPeriod==="realtime"?`<span class="live-count"><i></i>${t("realtime")} · ${(state.realtime.get(id)||[]).length} PTS</span>`:""}<div class="period-tabs">${periods.map(([v,l]:string[])=>`<button data-period="${v}" ${v!=="realtime"&&!state.tsdb?"disabled":""} class="${state.detailPeriod===v?"active":""}">${l}</button>`).join("")}</div></header>${!state.tsdb&&state.detailPeriod!=="realtime"?`<div class="terminal-message pixel-panel danger">${t("tsdbOff")}</div>`:`<div class="chart-grid">${graphs}</div>`}</section>${monitorCharts?`<section class="chart-section"><header class="section-head"><div><span class="eyebrow">24H</span><h2>${t("monitors")}</h2></div></header><div class="chart-grid">${monitorCharts}</div></section>`:""}</div>`);
+  return shell(`<div class="detail-page" data-server-id="${s.id}">${button(`${icon("back")}${t("back")}`,"back","back-button")}${detailHero(s)}<section class="chart-section"><header class="section-head"><div><span class="eyebrow">TELEMETRY</span><h2>${t("history")}</h2></div>${state.detailPeriod==="realtime"?`<span class="live-count"><i></i>${t("realtime")} · ${(state.realtime.get(id)||[]).length} PTS</span>`:""}<div class="period-tabs">${periods.map(([v,l]:string[])=>`<button data-period="${v}" ${v!=="realtime"&&!state.tsdb?"disabled":""} class="${state.detailPeriod===v?"active":""}">${l}</button>`).join("")}</div></header>${graphs}</section>${monitorCharts?`<section class="chart-section"><header class="section-head"><div><span class="eyebrow">24H</span><h2>${t("monitors")}</h2></div></header><div class="chart-grid">${monitorCharts}</div></section>`:""}</div>`);
 }
 
 const metricDefinitions = [
@@ -137,7 +140,7 @@ function metricCharts(id:number):Parameters<typeof chart>[] {
   return charts;
 }
 function pointsFor(id:number,m:MetricType):MetricDataPoint[] {
-  if(state.detailPeriod!=="realtime")return state.metrics[m]||[];
+  if(state.detailPeriod!=="realtime")return state.metrics?.[m]||[];
   const points:MetricDataPoint[]=[];
   for(const sample of state.realtime.get(id)||[]){
     const value=sample[m];
@@ -254,12 +257,14 @@ async function loadHistory(period:MetricPeriod){
   state.metrics=metrics;
   render();
   const id=state.detailId, server=state.servers.find(s=>s.id===id), host=server?.host;
+  let coreAvailable=false;
   await Promise.all(metricDefinitions.map(async ({key:m})=>{
     if(m==="gpu"&&!server?.gpus.length)return;
     const response=await fetchServerMetrics(id,m,period).catch(()=>null);
     if(!response||response.success===false)return;
     const points=response.data?.data_points;
     if(!Array.isArray(points))return;
+    if(m!=="gpu")coreAvailable=true;
     if(m==="gpu"){
       metrics.gpu=points.filter(p=>Number.isFinite(p?.ts)&&gpuPercent(p.value)!==undefined);
     }else if(m==="memory"||m==="disk"){
@@ -274,7 +279,10 @@ async function loadHistory(period:MetricPeriod){
     }
   }));
   const route=currentRoute();
-  if(state.metrics===metrics&&state.detailPeriod===period&&route.kind==="detail"&&route.id===id)render();
+  if(state.metrics===metrics&&state.detailPeriod===period&&route.kind==="detail"&&route.id===id){
+    if(!coreAvailable)state.metrics=null;
+    render();
+  }
 }
 
 function navigate(url:string){

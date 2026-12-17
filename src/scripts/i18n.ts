@@ -1,5 +1,6 @@
 export type Locale = "zh-CN" | "en";
 const zh: Record<string,string> = {
+  historyUnavailable:"该时段的历史数据暂不可用，请切换时段或检查访问权限",
   gpuBusiest:"GPU · 最忙", gpuUsage:"使用率", gpuMemory:"显存",
   servers:"服务器", services:"服务监控", worldMap:"世界地图", admin:"后台", online:"在线", offline:"离线", connecting:"正在连接数据流...", reconnect:"重连", total:"总计", netUp:"上行", netDown:"下行", time:"时间", live:"实时", traffic:"累计流量",
   overview:"全局状态", all:"全部", status:"状态", sort:"排序", default:"默认", name:"名称", cpu:"CPU", memory:"内存", disk:"硬盘", up:"上行", down:"下行", compact:"紧凑", detail:"详细", noServers:"当前筛选下暂无服务器",
@@ -7,6 +8,7 @@ const zh: Record<string,string> = {
   mapTitle:"世界节点地图", mapIntro:"从全球视角探索节点分布与实时状态。", signalRoutes:"信号航线", mappedRegions:"已部署区域", globalNodes:"全球节点", selectedRegion:"当前区域", unmapped:"个节点未定位", allMapped:"所有节点均已定位", noLocationData:"暂无位置数据", liveCoordinates:"实时坐标", mapHint:"移动指针探索 · 点击节点展开", clickExplore:"点击探索", regions:"区域索引", pickRegion:"请在地图上选择一个区域", serviceTitle:"服务与周期流量", refresh:"刷新", loading:"正在读取服务数据...", uptimeMonitors:"可用率监控", cycleTraffic:"周期流量", currentUp:"当前正常", currentDown:"当前异常", avgDelay:"平均延迟", next:"下次", noServices:"暂未配置服务监控或周期流量", error:"读取失败", notFound:"页面未找到", home:"返回首页", theme:"切换主题", language:"切换语言", powered:"由 Nezha 驱动"
 };
 const en: Record<string,string> = {
+  historyUnavailable:"History is unavailable for this period. Try another period or check your access permissions.",
   gpuBusiest:"GPU · BUSIEST", gpuUsage:"USAGE", gpuMemory:"VRAM",
   servers:"SERVERS", services:"SERVICES", worldMap:"WORLD MAP", admin:"ADMIN", online:"ONLINE", offline:"OFFLINE", connecting:"CONNECTING DATA LINK...", reconnect:"RETRY", total:"TOTAL", netUp:"NET UP", netDown:"NET DOWN", time:"TIME", live:"LIVE", traffic:"TRANSFER",
   overview:"GLOBAL STATUS", all:"ALL", status:"STATUS", sort:"SORT", default:"DEFAULT", name:"NAME", cpu:"CPU", memory:"MEMORY", disk:"DISK", up:"UP", down:"DOWN", compact:"COMPACT", detail:"DETAIL", noServers:"NO SERVERS MATCH THIS FILTER",
