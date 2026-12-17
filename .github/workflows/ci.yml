@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: ["dependabot/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_image:
+        description: Publish a multi-platform image to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, typecheck, package and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check whitespace in the PR or latest branch commit
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch' && !github.event.created)
+        run: git diff --check HEAD^ HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - name: Astro typecheck, build and verify the release archive
+        run: |
+          npm run build:release
+          unzip -tq dist.zip
+      - name: Run desktop and mobile browser checks
+        run: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" npm run test:visual
+      - name: Upload browser screenshots
+        if: failure() || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-visual-evidence
+          path: artifacts/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload tested theme
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nezha-pixel-dist
+          path: dist.zip
+          if-no-files-found: error
+
+  docker:
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_image)
+    needs: quality
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: quality
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml

@@ -6,12 +6,20 @@
 
 - 🎮 复古像素风格界面
 - 📡 通过 `WebSocket` 实时刷新服务器状态（`/api/v1/ws/server`）
-- 📊 服务器列表 + 单机详情 + TSDB 历史指标曲线（CPU / Mem / Disk / Net）
+- 📊 服务器列表、单机详情及实时和 TSDB 历史曲线（CPU / GPU / Mem / Disk / Net）
+- 🎛️ 单卡与多卡 GPU 利用率、逐卡显存用量，按节点上报能力显示
 - 🔌 服务监控（HTTP/TCP/ICMP）可用率与循环流量统计
 - 🌗 像素风明/暗双主题，自动持久化
-- 🔍 按分组 / 在线状态过滤，按 CPU/MEM/网速排序
+- 🔍 按分组和在线状态筛选，按 CPU、GPU、内存、磁盘或网速排序
 - 🛠 与官方 nezha-dash 完全相同的 API 路径与字段，可直接挂到现有 nezha 后端使用
 - 📱支持多端兼容，移动端/PC页面完美显示
+
+## 指标说明
+
+- **GPU**　紧凑列表显示利用率徽标，详细卡片和节点概览显示进度条。多卡节点按本次采样中最高的利用率展示和排序，详情按设备序号列出每张卡。只有型号、没有读数或节点离线时，用 `—` 表示当前读数不可用。真实的零利用率显示为 `0.0%`。
+- **显存**　主题按设备序号读取 `state.gpus`，在上报了显存总量时展示已用量和总量。旧版 Agent 只提供 `state.gpu` 时仍可查看利用率。无 GPU 的节点沿用原有布局。
+- **实时与历史**　浏览器为每台节点保留最近 120 个实时采样，刷新页面会清空。历史数据由面板的 TSDB 和访问权限决定。只有支持 `metric=gpu` 且有数据时才显示 GPU 历史曲线。历史接口返回的内存、磁盘已用字节数按节点当前总容量换算成百分比，扩容前的使用率可能与当时不同。
+- **查看采样**　悬停在曲线上可查看时间和读数。用 Tab 聚焦图表后，左右方向键逐点查看，Home 和 End 跳到首尾，Esc 关闭提示。
 
 ## 截图
 | 场景 | 白日模式 | 黑夜模式 |
@@ -57,6 +65,8 @@ window.NezhaPocketConfig = {
 ## Docker 部署
 
 ### 使用预构建镜像
+
+下方示例使用上游镜像。部署自己的改动时，将镜像地址换成 `ghcr.io/<你的 GitHub 用户名>/nezha-pixel:<镜像标签>`。例如手动发布分支 `feat/gpu-telemetry-ci` 后，可使用标签 `feat-gpu-telemetry-ci`。
 
 启动前端容器：
 
@@ -145,8 +155,10 @@ aseprite --batch --script scripts/pixel-assets.lua
 
 ## 开发
 
+推荐使用 Node.js 22.12 或更高版本。首次安装时按锁文件还原依赖。
+
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -158,6 +170,23 @@ VITE_WS_TARGET=wss://status.example.com
 # 自签名证书时启用：
 # VITE_API_INSECURE=1
 ```
+
+## 代码检查与浏览器回归
+
+在本地运行与 GitHub Actions 一致的前端检查。发布构建已包含 `npm run typecheck`，浏览器测试使用构建后的 `dist/` 和模拟 API、WebSocket 数据，不需要连接真实面板。
+
+```bash
+npm run lint
+npm run build:release
+npx playwright install --only-shell chromium
+npm run test:visual
+```
+
+浏览器测试会自动启动并关闭本地预览，截图保存在 `artifacts/screenshots/`。如需使用本机 Chrome，可在运行测试时设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 为浏览器可执行文件的绝对路径。
+
+GitHub Actions 的 **CI** 工作流只用一台运行器完成代码检查、打包和浏览器回归。日常推送和拉取请求复用运行器预装的 Chrome。浏览器检查失败或手动运行时可下载截图，主分支、版本标签和手动运行还提供通过检查的 `dist.zip`。
+
+推送到 `main` 或推送 `v*` 标签时，CI 通过后才会发布多架构镜像。版本标签还会把同一份 `dist.zip` 附加到 GitHub Release。手动运行 CI 时可勾选 `publish_image` 发布所选分支的镜像，默认关闭。CodeQL 每周独立运行，也可手动触发。
 
 ## 构建
 
