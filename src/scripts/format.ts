@@ -20,15 +20,36 @@ function stableNote(id: number, note: string): string {
   if (note) { try { sessionStorage.setItem(key, note); } catch {} return note; }
   try { return sessionStorage.getItem(key) || ""; } catch { return ""; }
 }
+export function gpuPercent(value?: number) {
+  return typeof value === "number" && value >= 0 && value <= 100 ? value : undefined;
+}
 export function serverInfo(now: number, s: NezhaServer) {
   const state = s.state || {} as NezhaServer["state"], host = s.host || {} as NezhaServer["host"];
   const last = s.last_active?.startsWith("000") ? 0 : new Date(s.last_active).getTime();
-  return { ...s, public_note: stableNote(s.id, s.public_note || ""), online: now - last <= 30000,
+  const online = now - last <= 30000;
+  const models = Array.isArray(host.gpu) ? host.gpu : [];
+  const legacy = Array.isArray(state.gpu) ? state.gpu : [];
+  const devices = Array.isArray(state.gpus) ? state.gpus : [];
+  const gpus = [];
+  let gpu: number | undefined;
+  for (let index = 0; index < Math.max(models.length, legacy.length, devices.length); index++) {
+    const device = devices[index], model = typeof models[index] === "string" ? models[index].trim() : "";
+    const utilization = gpuPercent(device?.utilization) ?? gpuPercent(legacy[index]);
+    const total = device?.memory_total ?? 0;
+    const memoryTotal = Number.isFinite(total) && total > 0 ? total : undefined;
+    // The agent omits zero memory_used when it reports a VRAM capacity (MiB).
+    const used = device?.memory_used === undefined && memoryTotal ? 0 : device?.memory_used;
+    const memoryUsed = used !== undefined && Number.isFinite(used) && used >= 0 ? used : undefined;
+    if (!model && utilization === undefined && memoryTotal === undefined && memoryUsed === undefined) continue;
+    gpus.push({ index, model, utilization: online ? utilization : undefined, memoryUsed: online ? memoryUsed : undefined, memoryTotal });
+    if (online && utilization !== undefined) gpu = Math.max(gpu ?? 0, utilization);
+  }
+  return { ...s, public_note: stableNote(s.id, s.public_note || ""), online, gpus, gpu,
     cpu: state.cpu || 0, mem: host.mem_total ? state.mem_used / host.mem_total * 100 : 0, disk: host.disk_total ? state.disk_used / host.disk_total * 100 : 0, swap: host.swap_total ? state.swap_used / host.swap_total * 100 : 0,
     up: state.net_out_speed || 0, down: state.net_in_speed || 0, uptime: state.uptime || 0, process: state.process_count || 0, tcp: state.tcp_conn_count || 0, udp: state.udp_conn_count || 0,
     mem_used: state.mem_used || 0, mem_total: host.mem_total || 0, swap_used: state.swap_used || 0, swap_total: host.swap_total || 0, disk_used: state.disk_used || 0, disk_total: host.disk_total || 0,
     net_out_transfer: state.net_out_transfer || 0, net_in_transfer: state.net_in_transfer || 0, load_1: state.load_1 || 0, load_5: state.load_5 || 0, load_15: state.load_15 || 0,
-    platform: host.platform || "", platform_version: host.platform_version || "", arch: host.arch || "", version: host.version || "", boot_time: host.boot_time || 0, cpu_info: host.cpu || [], gpu_info: host.gpu || [], temperatures: state.temperatures || [], last_active_text: last ? new Date(last).toLocaleString() : "" };
+    platform: host.platform || "", platform_version: host.platform_version || "", arch: host.arch || "", version: host.version || "", boot_time: host.boot_time || 0, cpu_info: host.cpu || [], temperatures: state.temperatures || [], last_active_text: last ? new Date(last).toLocaleString() : "" };
 }
 export interface PublicNote { billingDataMod?: { startDate:string; endDate:string; autoRenewal:string; cycle:string; amount:string }; planDataMod?: { bandwidth:string; trafficVol:string; trafficType:string; IPv4:string; IPv6:string; networkRoute:string; extra:string } }
 export function parsePublicNote(note: string): PublicNote | null {
