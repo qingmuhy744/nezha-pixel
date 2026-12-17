@@ -36,12 +36,36 @@ function stats() {
   state.servers.forEach(i=>{if(i.online){online++;up+=i.up;down+=i.down;out+=i.net_out_transfer;inc+=i.net_in_transfer;}});
   return `<section class="overview" aria-label="${t("overview")}"><div class="overview-title"><span class="eyebrow">✦ ${t("overview")}</span><strong>${online}<small> / ${state.servers.length}</small></strong><span>${online} ${t("online")} · ${state.servers.length-online} ${t("offline")}</span></div><div class="stat upload-stat"><span>${icon("up")}${t("netUp")}</span><strong>${formatSpeed(up)}</strong><small>${t("traffic")} ${formatBytes(out)}</small></div><div class="stat download-stat"><span>${icon("down")}${t("netDown")}</span><strong>${formatSpeed(down)}</strong><small>${t("traffic")} ${formatBytes(inc)}</small></div><div class="stat clock"><span>${t("time")}</span><strong>${state.now?new Date(state.now).toLocaleTimeString():"--:--:--"}</strong><small><i></i>${t("live")}</small></div></section>`;
 }
+function percentText(value:number|undefined) { return value===undefined?"—":`${value.toFixed(1)}%`; }
 function bar(value:number|undefined,label:string,segments=12,kind="") {
-  const filled=value===undefined?0:Math.round(Math.max(0,Math.min(100,value))/100*segments);
-  const text=value===undefined?"—":`${value.toFixed(1)}%`;
+  const filled=value!==undefined&&value>0?Math.max(1,Math.round(Math.min(100,value)/100*segments)):0;
+  const text=percentText(value);
   return `<div class="meter ${kind||(value===undefined?"":level(value))}"><span>${label}</span><div class="meter-track" aria-label="${label} ${text}">${Array.from({length:segments},(_,i)=>`<i class="${i<filled?"on":""}"></i>`).join("")}</div><b>${text}</b></div>`;
 }
+type GpuDevice = ServerInfo["gpus"][number];
 function gpuLabel(server:ServerInfo) { return server.gpus.length>1?t("gpuBusiest"):"GPU"; }
+function gpuMemory({memoryUsed,memoryTotal}:GpuDevice) {
+  return memoryUsed===undefined&&memoryTotal===undefined?"":`${memoryUsed??"—"} / ${memoryTotal??"—"} MiB`;
+}
+function gpuSensors({temperature,power}:GpuDevice) {
+  const values=[];
+  if(temperature!==undefined)values.push(`${t("temperature")} ${temperature}°C`);
+  if(power!==undefined)values.push(`${t("gpuPower")} ${power} W`);
+  return values.length?`<div class="gpu-sensors">${values.join(" · ")}</div>`:"";
+}
+function gpuTooltip(s:ServerInfo) {
+  const summary=s.online?`${gpuLabel(s)} ${percentText(s.gpu)}`:t("offline");
+  const devices=s.gpus.map(device=>{
+    const memory=gpuMemory(device);
+    return `<div class="gpu-tooltip-device"><b>GPU #${device.index}</b> ${esc(device.model)}
+      ${s.online?`<div>${t("gpuUsage")} ${percentText(device.utilization)}${memory?` · ${t("gpuMemory")} ${memory}`:""}</div>${gpuSensors(device)}`:""}
+    </div>`;
+  }).join("");
+  // Named probes have no reliable mapping to a device index.
+  const sensors=s.temperatures.filter(x=>/(^|[^a-z])([di]?gpu|amdgpu)([^a-z]|$)/i.test(x.Name))
+    .map(x=>`<div>${esc(x.Name)} ${x.Temperature}°C</div>`).join("");
+  return `<div class="gpu-tooltip-title"><strong>${esc(s.name)}</strong><b>${summary}</b></div>${devices}${sensors}`;
+}
 function noteTags(s:ServerInfo) {
   const note=parsePublicNote(s.public_note), p=note?.planDataMod, b=note?.billingDataMod, tags:string[]=[];
   if(p){ if(p.bandwidth)tags.push(p.bandwidth);if(p.trafficVol)tags.push(p.trafficVol);if(p.IPv4==="1")tags.push("IPv4");if(p.IPv6==="1")tags.push("IPv6");tags.push(...(p.networkRoute||"").split(",").filter(Boolean));tags.push(...(p.extra||"").split(",").filter(Boolean)); }
@@ -50,10 +74,19 @@ function noteTags(s:ServerInfo) {
   return tags.length?`<div class="tag-row">${tags.map(x=>`<span>${esc(x)}</span>`).join("")}</div>`:"";
 }
 function serverCard(s:ServerInfo) {
-  const compact=state.view==="compact", hasGpu=s.gpus.length>0;
-  const badge=compact&&hasGpu&&s.online?`<span class="gpu-badge">${gpuLabel(s)} ${s.gpu===undefined?"—":s.gpu.toFixed(1)+"%"}</span>`:"";
-  const gpuMeter=!compact&&hasGpu?bar(s.gpu,gpuLabel(s),16,"gpu-meter"):"";
-  return `<a href="/server/${s.id}" data-link class="server-card pixel-panel ${s.online?"":"offline"} ${compact?"compact":""}"><header><span class="status-pip ${s.online?"ok":"danger"}"></span><strong title="${esc(s.name)}">${esc(s.name)}</strong>${badge}${s.country_code?`<span class="country">${esc(s.country_code.toUpperCase())}</span>`:""}<span class="card-state ${s.online?"ok":"danger"}">${s.online?t("online"):t("offline")}</span></header>${s.online?`<div class="meters${gpuMeter?" has-gpu":""}">${bar(s.cpu,"CPU",compact?10:16)}${gpuMeter}${bar(s.mem,"MEM",compact?10:16)}${bar(s.disk,"DISK",compact?10:16)}</div><div class="card-facts"><span>${icon("up")}<b>${formatSpeed(s.up)}</b></span><span>${icon("down")}<b>${formatSpeed(s.down)}</b></span><span>${t("load")} <b>${Number(s.load_1).toFixed(2)}</b></span><span>${t("uptime")} <b>${formatUptime(s.uptime)}</b></span></div>${state.theme.showNetTransfer&&!compact?`<div class="card-transfer"><span>${icon("up")}${formatBytes(s.net_out_transfer)}</span><span>${icon("down")}${formatBytes(s.net_in_transfer)}</span></div>`:""}${compact?"":noteTags(s)}`:`<div class="offline-message"><span>×</span><div><b>${t("offline")}</b><small>${t("lastSeen")}: ${esc(s.last_active_text||"-")}</small></div></div>`}</a>`;
+  const compact=state.view==="compact", segments=compact?10:16;
+  const badge=s.gpus.length?`<span class="gpu-badge${s.gpu!==undefined&&level(s.gpu)==="danger"?" busy":""}">GPU${s.online?` ${percentText(s.gpu)}`:""}</span>`:"";
+  const header=`<header>
+    <strong title="${esc(s.name)}">${esc(s.name)}</strong>
+    ${s.country_code?`<span class="country">${esc(s.country_code.toUpperCase())}</span>`:""}
+    ${badge}<span class="card-state">${t(s.online?"online":"offline")}</span>
+  </header>`;
+  if(!s.online)return `${header}<div class="offline-message">${t("lastSeen")}: ${esc(s.last_active_text||"-")}</div>`;
+  return `${header}
+    <div class="meters">${bar(s.cpu,"CPU",segments)}${bar(s.mem,"MEM",segments)}${bar(s.disk,"DISK",segments)}</div>
+    <div class="card-facts"><span>${icon("up")}<b>${formatSpeed(s.up)}</b></span><span>${icon("down")}<b>${formatSpeed(s.down)}</b></span><span>${t("load")} <b>${Number(s.load_1).toFixed(2)}</b></span><span>${t("uptime")} <b>${formatUptime(s.uptime)}</b></span></div>
+    ${state.theme.showNetTransfer&&!compact?`<div class="card-transfer"><span>${icon("up")}${formatBytes(s.net_out_transfer)}</span><span>${icon("down")}${formatBytes(s.net_in_transfer)}</span></div>`:""}
+    ${compact?"":noteTags(s)}`;
 }
 function homeList() {
   let list=[...state.servers];
@@ -82,7 +115,7 @@ function homeEmpty() {return `<div class="empty-state pixel-panel"><span>□</sp
 function homePage() {
   if(!state.now&&!state.connected) return shell(`<section class="terminal-message pixel-panel"><span>&gt;</span> ${t("connecting")}</section>`);
   const controls=`<section class="control-deck"><div class="group-tabs" role="tablist"></div><div class="filters"><label>${t("status")}<select data-control="status"><option value="all" ${state.status==="all"?"selected":""}>${t("all")}</option><option value="online" ${state.status==="online"?"selected":""}>${t("online")}</option><option value="offline" ${state.status==="offline"?"selected":""}>${t("offline")}</option></select></label><label>${t("sort")}<select data-control="sort">${sortOptions()}</select></label><div class="segmented" aria-label="View mode"><button data-view="compact" class="${state.view==="compact"?"active":""}" title="${t("compact")}">${icon("list")}</button><button data-view="detail" class="${state.view==="detail"?"active":""}" title="${t("detail")}">${icon("grid")}</button></div></div></section>`;
-  return shell(`${stats()}${controls}<section class="server-grid ${state.view}"></section>`);
+  return shell(`${stats()}${controls}<section class="server-grid ${state.view}"></section><div class="gpu-tooltip" id="gpu-tooltip" role="tooltip" hidden></div>`);
 }
 
 function kv(k:string,v:string){return `<div class="kv"><span>${k}</span><strong>${v}</strong></div>`;}
@@ -90,15 +123,15 @@ function detailHero(s:ServerInfo) {
   const system=kv(t("platform"),`${esc(s.platform||"-")} <small>${esc(s.platform_version)}</small>`)+kv(t("arch"),esc(s.arch||"-"))+kv(t("agent"),`v${esc(s.version||"-")}`)+kv(t("region"),esc(s.country_code?.toUpperCase()||"-"))+kv(t("boot"),formatTime(s.boot_time*1000))+kv(t("uptime"),formatUptime(s.uptime))+kv(t("lastSeen"),esc(s.last_active_text||"-"));
   const host=kv("CPU",s.cpu_info.length?s.cpu_info.map(esc).join("<br>"):"-")+kv(t("memory"),`${formatBytes(s.mem_used)} / ${formatBytes(s.mem_total)}`)+kv(t("swap"),`${formatBytes(s.swap_used)} / ${formatBytes(s.swap_total)} (${s.swap.toFixed(1)}%)`)+kv(t("disk"),`${formatBytes(s.disk_used)} / ${formatBytes(s.disk_total)}`)+(s.temperatures.length?kv(t("temperature"),s.temperatures.map(x=>`${esc(x.Name)} ${x.Temperature.toFixed(1)}°C`).join("<br>")):"");
   const network=kv(`${t("up")} / ${t("down")}`,`${formatSpeed(s.up)} / ${formatSpeed(s.down)}`)+kv(t("transfer"),`↑ ${formatBytes(s.net_out_transfer)}<br>↓ ${formatBytes(s.net_in_transfer)}`)+kv(t("connections"),`${s.tcp} / ${s.udp}`)+kv(t("processes"),String(s.process))+kv(t("load"),`${Number(s.load_1).toFixed(2)} / ${Number(s.load_5).toFixed(2)} / ${Number(s.load_15).toFixed(2)}`);
-  const gpuCards=s.gpus.map(({index,model,utilization,memoryUsed,memoryTotal})=>{
+  const gpuCards=s.gpus.map(device=>{
+    const {index,model,utilization,memoryUsed,memoryTotal}=device;
     const percent=memoryUsed!==undefined&&memoryTotal?Math.min(100,memoryUsed/memoryTotal*100):undefined;
-    const memory=memoryUsed===undefined&&memoryTotal===undefined?"":`
-      <div class="gpu-memory">${bar(percent,t("gpuMemory"),16,"gpu-vram")}
-        <small>${memoryUsed??"—"} / ${memoryTotal??"—"} MiB</small>
-      </div>`;
+    const memory=gpuMemory(device);
     return `<article class="gpu-device">
       <header><b>GPU #${index}</b><span>${esc(model)}</span></header>
-      ${bar(utilization,t("gpuUsage"),16,"gpu-utilization")}${memory}
+      ${bar(utilization,t("gpuUsage"),16,"gpu-utilization")}
+      ${memory?`<div class="gpu-memory">${bar(percent,t("gpuMemory"),16,"gpu-vram")}<small>${memory}</small></div>`:""}
+      ${gpuSensors(device)}
     </article>`;
   }).join("");
   return `<section class="server-hero pixel-panel"><header><span class="status-pip ${s.online?"ok":"danger"}"></span><div><small>NODE #${s.id}</small><h1>${esc(s.name)}</h1></div>${s.country_code?`<span class="country">${esc(s.country_code.toUpperCase())}</span>`:""}<span class="hero-state ${s.online?"ok":"danger"}">${s.online?t("online"):t("offline")}</span></header>${noteTags(s)}
@@ -187,18 +220,62 @@ function notFound(){return shell(`<div class="not-found"><strong>404</strong><h1
 function currentRoute(){const match=location.pathname.match(/^\/server\/(\d+)\/?$/);return match?{kind:"detail",id:Number(match[1])}:location.pathname==="/"?{kind:"home"}:location.pathname==="/map"?{kind:"map"}:location.pathname==="/services"?{kind:"services"}:{kind:"404"};}
 // Compare the original markup so unchanged sections keep their nodes and animations.
 const previousContent = new WeakMap<Element,string>();
-function updateContent(selector:string, html:string) {
-  const target=root.querySelector(selector)!;
+function updateContent(selector:string | Element, html:string) {
+  const target=typeof selector==="string"?root.querySelector(selector)!:selector;
   if(previousContent.get(target)===html)return;
   target.innerHTML=html;
   previousContent.set(target,html);
+}
+function positionGpuTooltip(){
+  const tip=root.querySelector<HTMLElement>("#gpu-tooltip:not([hidden])");
+  if(!tip)return;
+  const badge=root.querySelector(".server-card[aria-describedby] .gpu-badge")!;
+  const rect=badge.getBoundingClientRect(), above=rect.top-16, below=innerHeight-rect.bottom-16;
+  tip.style.visibility=rect.bottom<0||rect.top>innerHeight?"hidden":"visible";
+  tip.style.maxHeight=`${Math.max(above,below)}px`;
+  // A scrollable list must touch the badge so the pointer can cross into it.
+  const scrollable=tip.scrollHeight>tip.clientHeight, gap=scrollable?0:8;
+  tip.classList.toggle("scrollable",scrollable);
+  const width=tip.offsetWidth, height=tip.offsetHeight;
+  const top=height<=below||below>=above?rect.bottom+gap:rect.top-height-gap;
+  tip.style.left=`${Math.max(8,Math.min(rect.left+(rect.width-width)/2,innerWidth-width-8))}px`;
+  tip.style.top=`${top}px`;
+}
+function showGpuTooltip(card:HTMLElement|null){
+  const tip=root.querySelector<HTMLElement>("#gpu-tooltip");
+  if(!tip)return;
+  const previous=root.querySelector(".server-card[aria-describedby]");
+  const server=card&&state.servers.find(s=>s.id===Number(card.dataset.id));
+  if(!server?.gpus.length||!card){
+    previous?.removeAttribute("aria-describedby");
+    tip.hidden=true;
+    return;
+  }
+  updateContent(tip,gpuTooltip(server));
+  tip.hidden=false;
+  if(previous!==card){
+    previous?.removeAttribute("aria-describedby");
+    card.setAttribute("aria-describedby",tip.id);
+    tip.scrollTop=0;
+  }
+  positionGpuTooltip();
 }
 function refreshHome(){
   const list=homeList();
   updateContent(".group-tabs",homeTabs());
   const sort=root.querySelector<HTMLSelectElement>('[data-control="sort"]')!;
   if(!!sort.querySelector('[value="gpu"]')!==state.servers.some(s=>s.gpus.length))sort.innerHTML=sortOptions();
-  updateContent(".server-grid",list.map(serverCard).join(""));
+  // Keep links mounted across samples so updating a meter doesn't blur the focused card.
+  const grid=root.querySelector(".server-grid")!;
+  const focused=grid.querySelector<HTMLElement>(".server-card:focus");
+  updateContent(grid,list.map(s=>`<a href="/server/${s.id}" data-link data-id="${s.id}" class="server-card pixel-panel ${state.view==="compact"?"compact":""}"></a>`).join(""));
+  list.forEach((s,i)=>{
+    const card=grid.children[i];
+    card.classList.toggle("offline",!s.online);
+    updateContent(card,serverCard(s));
+  });
+  if(focused&&!focused.isConnected)grid.querySelector<HTMLElement>(`[data-id="${focused.dataset.id}"]`)?.focus({preventScroll:true});
+  if(root.querySelector("#gpu-tooltip:not([hidden])"))showGpuTooltip(grid.querySelector(".server-card[aria-describedby]"));
   const empty=root.querySelector(".empty-state");
   if(list.length)empty?.remove();
   else if(!empty)root.querySelector(".server-grid")!.insertAdjacentHTML("afterend",homeEmpty());
@@ -290,6 +367,26 @@ function navigate(url:string){
   window.scrollTo(0,0);
   routeChanged();
 }
+root.addEventListener("pointerover",e=>{
+  const target=e.target as HTMLElement;
+  if(e.pointerType!=="touch"&&target.matches(".gpu-badge"))showGpuTooltip(target.closest(".server-card"));
+});
+root.addEventListener("pointerout",e=>{
+  const target=e.target as HTMLElement;
+  if(!target.closest(".gpu-badge,.gpu-tooltip"))return;
+  if(e.relatedTarget instanceof Element&&e.relatedTarget.closest(".gpu-badge,.gpu-tooltip"))return;
+  if(!root.querySelector(".server-card[aria-describedby]:focus-visible"))showGpuTooltip(null);
+});
+root.addEventListener("focusin",e=>{
+  const target=e.target as HTMLElement;
+  if(target.matches(".server-card:focus-visible"))showGpuTooltip(target);
+});
+root.addEventListener("focusout",e=>{
+  if((e.target as HTMLElement).matches(".server-card[aria-describedby]"))showGpuTooltip(null);
+});
+window.addEventListener("keydown",e=>{if(e.key==="Escape")showGpuTooltip(null);});
+window.addEventListener("resize",positionGpuTooltip);
+window.addEventListener("scroll",positionGpuTooltip);
 root.addEventListener("click",e=>{
   const el=(e.target as HTMLElement).closest<HTMLElement>("[data-link],[data-action],[data-group],[data-view],[data-period],[data-map-country]");
   if(!el)return;

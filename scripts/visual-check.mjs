@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import { gpuModel, mockDashboard } from "./visual-fixtures.mjs";
+import { gpuModel, longName, mockDashboard } from "./visual-fixtures.mjs";
 
 const baseURL = process.env.VISUAL_BASE_URL || "http://localhost:4321";
 const screenshots = "artifacts/screenshots";
@@ -10,31 +10,66 @@ const chart = (page, label) => page.locator(".chart").filter({ has: page.getByTe
 
 async function capture(page, name) {
   await page.screenshot({ path: `${screenshots}/${name}.png`, fullPage: true });
-  const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".gpu-device, .server-card, .meters")]
+  const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".gpu-device, .server-card, .server-card header, .gpu-badge, .gpu-tooltip, .meters")]
     .filter(el => el.scrollWidth > el.clientWidth + (el === document.documentElement ? 0 : 1))
     .map(el => el.className || el.tagName));
   expect(overflow, `${name} horizontal overflow`).toEqual([]);
 }
 
+async function checkHeaders(page) {
+  await expect(page.locator(".gpu-meter, .meters.has-gpu")).toHaveCount(0);
+  await expect(page.locator(".server-card header strong + .country + .gpu-badge + .card-state")).toHaveCount(5);
+  await expect(page.locator(".gpu-badge:visible")).toHaveText(["GPU 0.0%", "GPU 87.5%", "GPU 46.0%", "GPU —", "GPU"]);
+  await expect(card(page, 4).locator("header strong + .country + .card-state")).toHaveCount(1);
+  await expect(card(page, 6).locator("header strong")).toHaveAttribute("title", longName);
+  const wrapped = await page.locator(".server-card header").evaluateAll(headers => headers.filter(header => {
+    const { top, height } = header.getBoundingClientRect();
+    return [...header.children].some(child => {
+      const box = child.getBoundingClientRect();
+      return box.width && (box.top > top + height / 2 || box.bottom < top + height / 2);
+    });
+  }).map(header => header.innerText));
+  expect(wrapped, "Server header wrapped").toEqual([]);
+}
+
 async function checkHome(page) {
   await expect(page.locator('[data-action="theme"]')).toBeVisible();
   await expect(page.locator('footer a[href="https://nezha.wiki"]')).toHaveText("Docs");
-  await expect(page.locator(".card-transfer, .gpu-meter")).toHaveCount(0);
-  await expect(card(page, 1).locator(".gpu-badge")).toHaveText("GPU 0.0%");
-  await expect(card(page, 2).locator(".gpu-badge")).toHaveText(`${busiest} 87.5%`);
-  await expect(card(page, 5).locator(".gpu-badge")).toHaveText("GPU 46.0%");
-  await expect(card(page, 6).locator(".gpu-badge")).toHaveText("GPU —");
-  await expect(page.locator(".gpu-badge")).toHaveCount(4);
+  await expect(page.locator(".card-transfer")).toHaveCount(0);
   await capture(page, "home-compact-desktop");
+
+  const tip = page.getByRole("tooltip");
+  const devices = tip.locator(".gpu-tooltip-device");
+  await card(page, 2).locator(".gpu-badge").hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText(busiest);
+  await expect(devices).toHaveCount(2);
+  await expect(devices).toContainText([gpuModel, gpuModel]);
+  await expect(devices).toContainText(["0.0%", "87.5%"]);
+  await expect(devices).toContainText(["0 / 16384 MiB", "6144 / 16384 MiB"]);
+  await expect(devices.first()).not.toContainText(/°C|\d W/);
+  await expect(devices.last()).toContainText("65°C");
+  await expect(devices.last()).toContainText("130 W");
+  await card(page, 3).locator(".gpu-badge").hover();
+  await expect(tip).toContainText("NVIDIA A100");
+  await expect(tip).not.toContainText(/%|°C|\d W|4096/);
+  await page.mouse.move(0, 0);
+  await expect(tip).toBeHidden();
 
   await page.locator('[data-view="detail"]').click();
   await expect(card(page, 1).locator(".card-transfer")).toBeVisible();
-  await expect(page.locator(".gpu-badge")).toHaveCount(0);
-  await expect(page.locator(".gpu-meter b")).toHaveText(["0.0%", "87.5%", "46.0%", "—"]);
+  await checkHeaders(page);
+  await expect(card(page, 1).locator(".meter:first-child i.on")).toHaveCount(1);
+  await expect(card(page, 4).locator(".meter:not(:first-child) i.on")).toHaveCount(0);
   await page.locator('select[data-control="sort"]').selectOption("gpu");
   await expect(page.locator(".server-card header strong")).toHaveText([
-    "Tokyo Compute-02", "Seattle Compute", "Shanghai Edge / Alpha", "Singapore Relay", "London Render", "Frankfurt Archive",
+    "Tokyo Compute-02", "Seattle Compute", "Shanghai Edge / Alpha", "Singapore Relay", longName, "Frankfurt Archive",
   ]);
+  // GPU sorting pairs Shanghai (idle GPU) with Singapore (no GPU) in the second row.
+  const baselines = id => card(page, id).evaluate(el =>
+    [el, ...el.querySelectorAll(".meter b, .card-facts b")].map(node => node.getBoundingClientRect().top));
+  await expect(card(page, 1).locator(".meter > span")).toHaveText(["CPU", "MEM", "DISK"]);
+  expect(await baselines(1)).toEqual(await baselines(4));
 
   const status = page.locator('select[data-control="status"]');
   await status.focus();
@@ -45,6 +80,7 @@ async function checkHome(page) {
   await capture(page, "home-desktop");
   const desktop = page.viewportSize();
   await page.setViewportSize({ width: 850, height: 1050 });
+  expect(await baselines(1)).toEqual(await baselines(4));
   await capture(page, "home-tablet");
   await page.setViewportSize(desktop);
 }
@@ -205,6 +241,27 @@ async function checkOtherServers(page) {
 
 async function checkMobile(page) {
   await capture(page, "home-mobile");
+  const theme = page.locator('[data-action="theme"]');
+  await theme.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.locator('[data-view="detail"]').click();
+  await checkHeaders(page);
+  await card(page, 1).focus();
+  await page.keyboard.press("Tab");
+  const tokyo = card(page, 2), tip = page.getByRole("tooltip");
+  await expect(tokyo).toBeFocused();
+  await expect(tip).toContainText(busiest);
+  await page.evaluate(() => window.__pushServers(67, 91.5));
+  await expect(tokyo).toBeFocused();
+  await expect(tokyo.locator(".gpu-badge")).toHaveText("GPU 91.5%");
+  await expect(tip.locator(".gpu-tooltip-device").first()).toContainText("91.5%");
+  await expect(tip).toBeInViewport({ ratio: 0.99 });
+  await capture(page, "home-mobile-light");
+  await page.keyboard.press("Tab");
+  await expect(card(page, 4)).toBeFocused();
+  await expect(tip).toBeHidden();
+  await page.evaluate(() => window.__pushServers(72, 0));
+  await theme.click();
   await page.locator('a[href="/map"]').click();
   await page.locator(".map-node").first().waitFor();
   await capture(page, "map-mobile");
@@ -237,6 +294,7 @@ try {
     await expect(page.locator(".brand small")).toHaveText("CUSTOM CONSOLE");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await expect(page.locator(".server-card")).toHaveCount(6);
+    await checkHeaders(page);
     if (viewport.width === 1440) {
       await checkHome(page);
       await checkMap(page);
