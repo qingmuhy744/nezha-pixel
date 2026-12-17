@@ -15,6 +15,7 @@
     "build:release": "npm run build && npm run package:dist",
     "build:user-dist": "npm run typecheck && ASTRO_TELEMETRY_DISABLED=1 astro build --outDir ../nezha/dashboard/user-dist",
     "test:visual": "ASTRO_TELEMETRY_DISABLED=1 node scripts/preview-visual.mjs",
+    "mock": "node scripts/mock.mjs",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview --host 0.0.0.0"
   },
   "dependencies": {
@@ -33,6 +34,7 @@
     "@types/geojson": "^7946.0.16",
     "@types/topojson-client": "^3.1.5",
     "oxlint": "^1.98.0",
-    "world-countries": "^5.1.0"
+    "world-countries": "^5.1.0",
+    "ws": "^8.23.1"
   }
 }

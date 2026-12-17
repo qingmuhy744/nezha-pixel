@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "mock": {
+      "type": "service",
+      "command": "npm run build && npm run mock"
+    }
+  }
+}
