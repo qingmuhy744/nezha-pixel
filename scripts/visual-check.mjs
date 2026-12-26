@@ -239,6 +239,17 @@ async function checkOtherServers(page) {
   await expect(notice).toBeHidden();
 }
 
+async function checkMobileMeters(page, gpuLabel) {
+  await expect(page.locator(".hero-meters .gpu-meter > span")).toHaveText(gpuLabel);
+  const edges = await page.locator(".hero-meters .meter-track").evaluateAll(tracks => tracks.map(track => {
+    const { left, right } = track.getBoundingClientRect();
+    const label = document.createRange();
+    label.selectNodeContents(track.previousElementSibling);
+    return { left, right, overlap: label.getBoundingClientRect().right > left };
+  }));
+  expect(edges, `${gpuLabel} mobile meter alignment`).toEqual(Array(4).fill({ ...edges[0], overlap: false }));
+}
+
 async function checkMobile(page) {
   await capture(page, "home-mobile");
   const theme = page.locator('[data-action="theme"]');
@@ -271,13 +282,21 @@ async function checkMobile(page) {
   await capture(page, "services-mobile");
 
   await page.locator('nav a[href="/"]').click();
+  await card(page, 1).click();
+  await expect(page.locator(".hero-meters .gpu-meter b")).toHaveText("0.0%");
+  await checkMobileMeters(page, "GPU");
+  await capture(page, "detail-mobile-single-gpu");
+
+  await page.locator('nav a[href="/"]').click();
   await card(page, 2).click();
   await checkDevices(page);
+  await checkMobileMeters(page, busiest);
   await capture(page, "detail-mobile");
   await page.locator('[data-action="theme"]').click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.locator('[data-action="locale"]').click();
   await expect(chart(page, "GPU · BUSIEST")).toBeVisible();
+  await checkMobileMeters(page, "GPU · BUSIEST");
   await capture(page, "detail-mobile-light");
 }
 
